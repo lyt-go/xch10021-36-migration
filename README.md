@@ -75,3 +75,48 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 模型参数版本化与存量迁移（`app/versioning`）
+
+模型模拟的存量文本输入参数迁移到带版本的数据格式，并把评价报告的审定依据
+固定到具体参数版本。它是独立于 18 个通用模块的子域，使用单独的 store 命名空间
+`versioning`（单一根文档，一次事务原子覆盖场次、版本、迁移作业、报告绑定、
+审计、简写词典），不改变任何通用模块行为。
+
+核心不变量：
+
+- **原始证据保留**：已验证场次的原始输入文本与验证日期逐字保留在不可变的
+  `legacy` 快照（每场 `v1`）里，解析结果永不回写覆盖原文。
+- **缺项不填默认值**：无法解析的历史简写只生成带责任方的缺项（`UNRESOLVED_SHORTHAND`），
+  绝不用默认值顶替；含缺项的版本 `executable=false`，不能参与运行。
+- **每次修订独立成版**：迁移稿、人工稿各自产生可回查版本（`Y7-v2`、`Y7-v3`…），
+  带 `base_version_id` 与 `content_hash` 指纹；版本只追加、不删除，回滚只置
+  `rolled_back` 状态并保留证据。
+- **迁移可中断/恢复/回滚**：按场次分批、单场次单事务提交检查点；中断后
+  `resume` 只处理剩余场次且不重复建版；回滚把场次当前版本退回 legacy，
+  已审定报告依据不变。
+- **服务端核验新草稿**：只允许领用「已确认且无缺项」的可执行基线；基线缺项
+  派给数据治理岗（`BASE_NOT_EXECUTABLE`），新稿自身缺参数派给提交人
+  （`MISSING_REQUIRED`），过期基线报 `STALE_BASE`。
+- **报告按审定版本读取**：审定时固化 `bound_version_id` 与内容哈希，之后无论
+  参数怎么修订或回滚，再次调阅都读原版本并核对哈希（`hash_intact`）。
+
+### 接口（前缀 `/api/versioning`）
+
+- `GET /runs`、`GET /runs/{run_id}/versions`、`GET /versions/{version_id}`
+- `POST /migrations`、`POST /migrations/{job_id}/batch|resume|rollback`、`GET /migrations/{job_id}`
+- `POST /shorthand`、`POST /versions/{id}/repair`、`POST /versions/{id}/confirm`
+- `POST /runs/{run_id}/drafts`、`POST /reports`、`GET /reports/{report_id}`、`GET /audit`
+
+前端在侧边栏「参数版本化」（路由 `/versioning`）提供版本链、缺项责任方、
+迁移中断/恢复/回滚、报告读取证据与审计链的可视化。
+
+### 验证
+
+```bash
+cd backend
+.venv/bin/python -m unittest discover -s tests -v        # 11 个领域单元测试
+# 端到端（先起服务，可用 VERSIONING_BASE 改地址）：
+WORKBENCH_DB=/tmp/vdemo/demo.sqlite3 .venv/bin/uvicorn app.main:app --port 8011 &
+.venv/bin/python tests/e2e_scenario.py                   # 49 项 HTTP 场景断言
+```

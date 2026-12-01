@@ -11,8 +11,8 @@ from app.seed import SEED_ROWS
 
 
 class Store:
-    def __init__(self):
-        self.path = Path(os.environ.get("WORKBENCH_DB", "runtime/workbench.sqlite3"))
+    def __init__(self, path: str | os.PathLike[str] | None = None):
+        self.path = Path(path or os.environ.get("WORKBENCH_DB", "runtime/workbench.sqlite3"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.active = ContextVar("workbench_transaction", default=None)
         with closing(self.connect()) as db, db:
@@ -29,6 +29,14 @@ class Store:
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
+
+    def ensure_namespace(self, name: str) -> None:
+        """登记一个模块外的独立命名空间（如参数版本化子域），幂等。"""
+        with closing(self.connect()) as db, db:
+            db.execute(
+                "INSERT OR IGNORE INTO modules (name, records) VALUES (?,?)",
+                (name, "[]"),
+            )
 
     @contextmanager
     def edit(self, module):

@@ -5,14 +5,26 @@
 """
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import ROUTERS
 from app.store import store
+from app.versioning.router import router as versioning_router
+from app.versioning.service import VersioningService
 
-app = FastAPI(title="海洋环境监测数据分析系统", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # 幂等引导参数版本化子域（存量快照、简写词典、历史报告绑定）。
+    VersioningService(store).bootstrap()
+    yield
+
+
+app = FastAPI(title="海洋环境监测数据分析系统", version="1.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -33,6 +45,9 @@ def overview() -> dict[str, object]:
     """运营概览：把各业务模块的待处理量汇总成看板卡片。"""
     return store.overview()
 
+
+# 版本化路由与通用资源路由并列；显式先注册，避免被动态路径抢先匹配。
+app.include_router(versioning_router)
 
 # 资源路由含 /api/{module}，必须放在 health / overview 之后注册，
 # 否则固定路径会被动态路径抢先匹配。
